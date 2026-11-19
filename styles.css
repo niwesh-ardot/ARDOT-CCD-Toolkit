@@ -1236,3 +1236,234 @@ body {
 [data-section].section-hidden {
   display: none !important;
 }
+
+/* Revision results and supporting PDF pages */
+#revision-checker .ocr-grid {
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sssp-item {
+  position: relative;
+}
+
+.sssp-result-button {
+  background: none;
+  border: 0;
+  color: #034b86;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  padding: 0;
+  text-align: left;
+}
+
+.sssp-result-button::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  border-radius: inherit;
+}
+
+.sssp-result-button:hover,
+.sssp-result-button:focus-visible {
+  text-decoration: underline;
+}
+
+.sssp-page-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  position: relative;
+  pointer-events: none;
+}
+
+.sssp-page-links button {
+  pointer-events: auto;
+}
+
+.revision-evidence {
+  background: #f1f7ff;
+  border: 1px solid #cddff5;
+  border-radius: var(--radius-md);
+  padding: 12px;
+}
+
+.revision-evidence p {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+}
+
+#pdf-viewer .viewer-shell {
+  justify-content: safe center;
+  align-items: flex-start;
+  max-height: 72vh;
+}
+
+#pdf-viewer > .card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 12px;
+}
+
+#revisionEvidencePages [aria-current="page"] {
+  background: #dcecff;
+  border-color: #7ca8d6;
+}
+
+#ssspReviewOnly[aria-pressed="true"] {
+  background: #dcecff;
+  border-color: #7ca8d6;
+  color: #034b86;
+}
+
+.viewer-workspace {
+  display: grid;
+  grid-template-columns: minmax(145px, 180px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.viewer-toolbar,
+.viewer-toolbar .ocr-panel-header,
+.viewer-toolbar .viewer-controls,
+.viewer-toolbar .tool-row,
+.viewer-toolbar .tool-group,
+.viewer-toolbar .stamp-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.viewer-toolbar {
+  max-height: var(--pdf-view-height);
+  overflow: auto;
+  padding: 2px 6px 4px 2px;
+}
+
+.viewer-toolbar .viewer-slider,
+.viewer-toolbar .viewer-jump {
+  min-width: 0;
+}
+
+.viewer-toolbar .viewer-slider input,
+.viewer-toolbar .mini-field input[type="range"] {
+  min-width: 0;
+  width: 100%;
+}
+
+#pdf-viewer {
+  --pdf-view-height: max(260px, calc(100dvh - 230px));
+}
+
+#pdf-viewer .viewer-shell {
+  height: var(--pdf-view-height);
+  min-height: 0;
+  max-height: none;
+  margin-top: 0;
+  box-sizing: border-box;
+}
+
+.viewer-document .canvas-stack {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 650px) {
+  .viewer-workspace {
+    grid-template-columns: minmax(110px, 29%) minmax(0, 1fr);
+    gap: 6px;
+    padding: 6px;
+  }
+  .viewer-toolbar .viewer-slider {
+    flex-wrap: wrap;
+  }
+}
+
+.qty-instructions {
+  margin: 10px 0;
+  color: #475569;
+  font-size: 0.9rem;
+}
+
+.qty-results {
+  margin-top: 16px;
+}
+
+.qty-table-wrap {
+  overflow-x: auto;
+  margin-top: 10px;
+}
+
+.qty-table {
+  width: 100%;
+  min-width: 540px;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.qty-table th,
+.qty-table td {
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid #dce5ed;
+}
+
+.qty-table th {
+  background: #eaf1f8;
+  color: #174066;
+}
+
+.qty-table td:nth-child(-n+2) {
+  width: 41%;
+}
+
+.qty-table td small {
+  display: block;
+  margin-top: 5px;
+  color: #475569;
+}
+
+.qty-table td[data-review="true"] {
+  color: #9b2736;
+  font-weight: 600;
+}
+
+.qty-source-details {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.qty-source-link {
+  padding: 2px 8px;
+  font-size: 0.8rem;
+  color: #174066;
+}
+
+.qty-candidate {
+  margin-top: 8px;
+  font-weight: 400;
+  color: #283747;
+}
+
+.qty-evidence-page canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border: 1px solid #dce5ed;
+}
+
+#qtyEvidenceSources [aria-current="page"] {
+  background: #eaf1f8;
+  color: #174066;
+  font-weight: 700;
+}

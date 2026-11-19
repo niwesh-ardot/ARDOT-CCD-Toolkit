@@ -29,9 +29,17 @@
           <span class="nav-icon" aria-hidden="true"></span>
           <span>Proposal Checklist</span>
         </button>
-        <button class="nav-item" type="button" data-section-target="checker" data-scroll-target="#proposal-checker">
+        <button class="nav-item" type="button" data-section-target="revisions">
           <span class="nav-icon" aria-hidden="true"></span>
-          <span>Proposal Checker</span>
+          <span>SS/SP Revision Checker</span>
+        </button>
+        <button class="nav-item" type="button" data-section-target="quantities">
+          <span class="nav-icon" aria-hidden="true"></span>
+          <span>Quantity Checker</span>
+        </button>
+        <button class="nav-item" type="button" data-section-target="viewer">
+          <span class="nav-icon" aria-hidden="true"></span>
+          <span>PDF Viewer and Markup</span>
         </button>
       </nav>
 
@@ -230,12 +238,12 @@
         </div>
 
         <!-- Proposal checker (PDF OCR + Markup) -->
-        <section id="proposal-checker" class="card ocr-card" data-section="checker">
+        <section id="revision-checker" class="card ocr-card" data-section="revisions">
           <div class="card-header">
             <div class="ocr-header">
               <div>
-                <h3>Proposal Checker (PDF OCR + Markup)</h3>
-                <p>Convert scanned proposal PDFs to editable text, mark up pages, and export a stamped copy.</p>
+                <h3>SS/SP Revision Checker</h3>
+                <p>Select a proposal to check its revisions against WhereandWhenList.csv.</p>
               </div>
               <div class="ocr-badges">
                 <span class="badge">In-browser</span>
@@ -289,48 +297,96 @@
 
                 <div class="ocr-panel">
                   <div class="ocr-panel-header">
-                    <h4>Recognized Text</h4>
+                    <h4>Revision Results</h4>
                     <div class="ocr-actions">
-                      <button id="ocrCopy" class="btn-ghost" disabled>Copy</button>
-                      <button id="ocrDownload" class="btn-ghost" disabled>Download .txt</button>
-                      <button id="ocrClear" class="btn-ghost">Clear</button>
-                    </div>
-                  </div>
-                  <textarea
-                    id="ocrOutput"
-                    class="ocr-output"
-                    placeholder="OCR text will appear here..."
-                    spellcheck="true"
-                  ></textarea>
-                  <div class="ocr-hint">Tip: If OCR misses characters, try a higher render scale or a clearer scan.</div>
-                </div>
-
-                <div class="ocr-panel">
-                  <div class="ocr-panel-header">
-                    <h4>SS/SP Revision Checker</h4>
-                    <div class="ocr-actions">
+                      <button id="ssspReviewOnly" type="button" class="btn-ghost" aria-pressed="false" disabled>Needs review</button>
                       <button id="ssspRun" class="btn-primary" disabled>Check text</button>
                       <button id="ssspClear" class="btn-ghost">Clear</button>
                     </div>
                   </div>
                   <p class="sssp-help">
-                    Paste SS/SP numbers or titles you expect (one per line) or leave empty to check the full Where and When list. Dates are pulled from the master list and verified against the PDF text.
+                    Open a result to see its supporting PDF page. Enter a number or title per line to check specific provisions.
                   </p>
                   <textarea
                     id="ssspInput"
                     class="sssp-input"
                     rows="5"
-                    placeholder="Examples (optional):\nFHWA-1273\nERRATA\nMANDATORY ELECTRONIC CONTRACT"
+                    placeholder="Optional, one per line: SS 100-3, ERRATA, or a provision title"
                   ></textarea>
-                  <div id="ssspStatus" class="sssp-status">Load a PDF and run OCR to enable the check.</div>
+                  <div id="ssspStatus" class="sssp-status" role="status">Select a proposal PDF to check revisions automatically.</div>
+                  <details class="sssp-help">
+                    <summary>Select the master CSV manually</summary>
+                    <label for="ssspMasterFile">Choose WhereandWhenList.csv from the data folder.</label>
+                    <input id="ssspMasterFile" type="file" accept=".csv,text/csv" />
+                  </details>
                   <div id="ssspResults" class="sssp-list"></div>
                 </div>
               </div>
 
-              <div class="ocr-col">
-                <div class="ocr-panel">
+            </div>
+            <canvas id="ocrHiddenCanvas" class="hidden"></canvas>
+          </div>
+        </section>
+        <section id="quantity-checker" class="card ocr-card" data-section="quantities">
+          <div class="card-header">
+            <h3>Quantity Checker</h3>
+            <p>Compare the plans’ Summary of Quantities with the proposal’s Schedule of Items.</p>
+          </div>
+          <div class="card-body ocr-body">
+            <div class="ocr-panel">
+              <div class="ocr-panel-header">
+                <h4>Source documents</h4>
+                <div class="ocr-actions">
+                  <button id="qtyProposalUpload" type="button" class="btn-ghost">Upload proposal</button>
+                  <button id="qtyPlansUpload" type="button" class="btn-ghost">Upload separate plans PDF</button>
+                  <input id="qtyPlansFile" type="file" accept="application/pdf,.pdf" hidden />
+                  <button id="qtyUseEmbedded" type="button" class="btn-ghost" hidden>Use proposal plans</button>
+                </div>
+              </div>
+              <p class="qty-instructions">If the proposal includes plans, the checker uses them automatically. Upload a separate plans PDF if the summary is missing or you need to check a different plan set. Scanned pages are read with OCR.</p>
+              <div id="qtyStatus" class="sssp-status" role="status">Upload a proposal PDF to begin.</div>
+            </div>
+            <div id="qtyComparison" class="ocr-panel qty-results" hidden>
+              <div class="ocr-panel-header">
+                <h4>Item comparison</h4>
+                <div class="ocr-actions">
+                  <button id="qtyReviewOnly" type="button" class="btn-ghost" aria-pressed="false">Needs review</button>
+                </div>
+              </div>
+              <div class="qty-table-wrap" tabindex="0" aria-label="Quantity comparison table">
+                <table class="qty-table">
+                  <thead><tr><th scope="col">Schedule of Items</th><th scope="col">Summary of Quantities</th><th scope="col">Result</th></tr></thead>
+                  <tbody id="qtyRows"></tbody>
+                </table>
+              </div>
+            </div>
+            <div id="qtyEvidence" class="ocr-panel qty-results" hidden>
+              <div class="ocr-panel-header">
+                <h4 id="qtyEvidenceTitle" tabindex="-1">Quantity source pages</h4>
+                <button id="qtyBack" type="button" class="btn-ghost">Back to comparison</button>
+              </div>
+              <div id="qtyEvidenceSources" class="sssp-page-links" aria-label="Source pages"></div>
+              <p id="qtyEvidenceStatus" class="qty-instructions" role="status"></p>
+              <div id="qtyEvidencePage" class="qty-evidence-page"></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="pdf-viewer" class="card ocr-card" data-section="viewer">
+          <div class="card-header">
+            <h3>PDF Viewer and Markup</h3>
+            <button type="button" class="btn-ghost" id="backToRevisions">Back to revision checker</button>
+          </div>
+          <div class="card-body ocr-body">
+            <div id="revisionEvidence" class="revision-evidence" hidden>
+              <strong id="revisionEvidenceTitle"></strong>
+              <div id="revisionEvidencePages" class="sssp-page-links"></div>
+              <p id="revisionEvidenceStatus" role="status"></p>
+            </div>
+            <div class="ocr-panel viewer-workspace">
+              <div class="viewer-toolbar">
                     <div class="ocr-panel-header">
-                      <h4>PDF Viewer &amp; Markup</h4>
+                      <h4 id="pdfPageHeading" tabindex="-1">PDF page</h4>
                     <div class="viewer-controls">
                       <button id="ocrPrevPage" class="btn-ghost" disabled>Prev</button>
                       <div class="viewer-page">Page <span id="ocrPageNum">0</span> / <span id="ocrPageCount">0</span></div>
@@ -345,9 +401,10 @@
                         </div>
                       </div>
                     </div>
+                    <button id="ocrFitPage" type="button" class="btn-ghost" disabled>Fit page (50%)</button>
 
                   <div class="tool-row">
-                    <div class="tool-group" role="toolbar" aria-label="Markup tools">
+                    <div class="tool-group" role="toolbar" aria-label="Markup tools" aria-orientation="vertical">
                       <button class="tool-btn active" data-tool="pen">Pen</button>
                       <button class="tool-btn" data-tool="highlighter">Highlighter</button>
                       <button class="tool-btn" data-tool="eraser">Eraser</button>
@@ -367,9 +424,9 @@
 
                     <div class="tool-group">
                       <div class="zoom-controls">
-                        <button id="ocrZoomOut" class="btn-ghost" disabled>-</button>
-                        <span id="ocrZoomValue" class="zoom-value">100%</span>
-                        <button id="ocrZoomIn" class="btn-ghost" disabled>+</button>
+                        <button id="ocrZoomOut" aria-label="Zoom out" class="btn-ghost" disabled>-</button>
+                        <span id="ocrZoomValue" class="zoom-value">50%</span>
+                        <button id="ocrZoomIn" aria-label="Zoom in" class="btn-ghost" disabled>+</button>
                       </div>
                     </div>
                   </div>
@@ -382,9 +439,19 @@
                       <button id="ocrTextSelectToggle" class="btn-ghost" disabled>Select text</button>
                       <button id="ocrCopyPageText" class="btn-ghost" disabled>Copy page text</button>
                     </div>
-                    <button id="ocrExportPdf" class="btn-primary" disabled>Export marked PDF</button>
+                    <button id="ocrExportPdf" class="btn-primary" disabled>Export marked PDF with report</button>
                   </div>
 
+                  <div class="stamp-row">
+                    <input
+                      id="ocrStampText"
+                      type="text"
+                      placeholder="Stamp text (example: APPROVED, SIGNED, 12/16/2025)"
+                    />
+                    <button id="ocrApplyStamp" class="btn-ghost" disabled>Place stamp</button>
+                  </div>
+              </div>
+              <div class="viewer-document">
                   <div class="viewer-shell">
                     <div class="canvas-stack">
                       <canvas id="ocrPdfCanvas"></canvas>
@@ -397,18 +464,8 @@
                     <textarea id="ocrPageText" readonly placeholder="Select a PDF to load page text."></textarea>
                   </div>
 
-                  <div class="stamp-row">
-                    <input
-                      id="ocrStampText"
-                      type="text"
-                      placeholder="Stamp text (example: APPROVED, SIGNED, 12/16/2025)"
-                    />
-                    <button id="ocrApplyStamp" class="btn-ghost" disabled>Place stamp</button>
-                  </div>
-                </div>
               </div>
             </div>
-            <canvas id="ocrHiddenCanvas" class="hidden"></canvas>
           </div>
         </section>
       </main>
@@ -419,6 +476,8 @@
   
   <script src="assets/pdf-fonts.js"></script>
   <script src="assets/pdf-logo.js"></script>
+  <script src="spec-checker.js"></script>
+  <script src="quantity-checker.js"></script>
   <script src="script.js"></script>
 </body>
 </html>

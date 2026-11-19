@@ -394,7 +394,8 @@ function syncBadges() {
 // Go List autofill (Job No. lookup)
 // ==============================
 const goListState = { entries: [], byJobNo: {} };
-const specListState = { entries: [], byKey: {} };
+const specListState = { entries: [] };
+let specListReady;
 
 function normalizeJobNo(value) {
   return (value || "").toString().trim().toUpperCase();
@@ -535,20 +536,12 @@ function hydrateSpecList(rows) {
   }));
 
   specListState.entries = entries.filter((e) => e.number || e.title);
-  specListState.byKey = {};
-  specListState.entries.forEach((entry) => {
-    const keys = [];
-    if (entry.number) keys.push(entry.number.toLowerCase());
-    if (entry.title) keys.push(entry.title.toLowerCase());
-    keys.forEach((k) => {
-      if (!specListState.byKey[k]) specListState.byKey[k] = entry;
-    });
-  });
+
 }
 
 async function loadSpecListCsv() {
   try {
-    const res = await fetch("data/WhereandWhenList.csv");
+    const res = await fetch("data/WhereandWhenList.csv", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
     hydrateSpecList(parseCsv(text));
@@ -743,13 +736,24 @@ async function loadLogoAsDataUrl() {
 // ==============================
 // PDF export (summary style)
 // ==============================
+const automatedReview = {
+  revisions: {summary: "Select a proposal PDF to check revisions.", rows: []},
+};
+
 async function exportPdf() {
   if (!window.jspdf?.jsPDF) {
     alert("PDF library not loaded. Please check your internet connection and reload.");
     return;
   }
+  const doc = await buildReviewPdf();
+  const {jobNo} = collectMetaFromDom();
+  doc.save(`CCD_Review_${jobNo || "job"}.pdf`);
+}
+
+async function buildReviewPdf() {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: "pt", format: "letter" });
+  const {revisions} = automatedReview;
   // Embed fonts to preserve spacing across PDF viewers and printers.
   const pdfFonts = window.CCD_PDF_FONTS || [];
   pdfFonts.forEach(({ style, data }) => {
@@ -791,6 +795,7 @@ async function exportPdf() {
     doc.setLineWidth(0.5);
     doc.line(margin, top, width - margin, top);
   };
+  let pageTitle = "Proposal Review Checklist";
   const pageHeader = () => {
     if (logoDataUrl) {
       const logoWidth = 94;
@@ -802,7 +807,7 @@ async function exportPdf() {
     font(9, "bold", blue);
     doc.text("ARDOT  /  CONSTRUCTION CONTRACT DEVELOPMENT", margin, 34);
     font(19, "bold", blue);
-    doc.text("Proposal Review Checklist", margin, 58);
+    doc.text(pageTitle, margin, 58);
     font(9, "normal", muted);
     // Separate lines keep the title, project identifier and dates from colliding.
     doc.text(wrap(`Job: ${meta.jobNo || "-"}   |   Call: ${meta.callNo || "-"}`, bodyWidth - 155, 9).slice(0, 2), margin, 76);
@@ -960,6 +965,32 @@ async function exportPdf() {
     y += 12;
   });
 
+  function appendResults(title, report) {
+    pageTitle = title;
+    newPage();
+    function paragraph(text, size, style, color) {
+      const lines = wrap(text, bodyWidth - 20, size, style);
+      for (const line of lines) {
+        ensure(20);
+        font(size, style, color);
+        doc.text(line, margin + 10, y + 11);
+        y += size * 1.35;
+      }
+    }
+    paragraph(report.summary, 10, "normal", ink);
+    y += 12;
+    for (const row of report.rows) {
+      const headingHeight = wrap(row.title, bodyWidth - 20, 10, "bold").length * 14;
+      ensure(headingHeight + 24);
+      rule(y);
+      y += 5;
+      paragraph(row.title, 10, "bold", row.review ? [136, 35, 48] : blue);
+      for (const detail of row.details) paragraph(detail, 9.5, "normal", ink);
+      y += 9;
+    }
+  }
+  if (revisions.active) appendResults("SS/SP Revision Check", revisions);
+
   const pages = doc.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
     doc.setPage(page);
@@ -968,13 +999,13 @@ async function exportPdf() {
     doc.text("CCD  /  Proposal review record", margin, height - 21);
     doc.text(`Page ${page} of ${pages}`, width - margin, height - 21, { align: "right" });
   }
-  doc.save(`CCD_Checklist_${meta.jobNo || "job"}.pdf`);
+  return doc;
 }
 
 // ==============================
 // Proposal checker (PDF OCR + markup)
 // ==============================
-function initProposalChecker() {
+function initProposalChecker(setActiveSection) {
   const els = {
     pdfFile: document.getElementById("ocrFile"),
     lang: document.getElementById("ocrLang"),
@@ -984,11 +1015,6 @@ function initProposalChecker() {
     progressBar: document.getElementById("ocrProgressBar"),
     progressText: document.getElementById("ocrProgressText"),
     log: document.getElementById("ocrLog"),
-
-    output: document.getElementById("ocrOutput"),
-    copyBtn: document.getElementById("ocrCopy"),
-    downloadBtn: document.getElementById("ocrDownload"),
-    clearBtn: document.getElementById("ocrClear"),
 
     prevPage: document.getElementById("ocrPrevPage"),
     nextPage: document.getElementById("ocrNextPage"),
@@ -1030,6 +1056,236 @@ function initProposalChecker() {
   if (!els.pdfFile) return;
 
   let cancelOcrRequested = false;
+  let scanRunning = false;
+  let scanIssues = [];
+  let proposalPages = [];
+  let quantityProposalStatus = "";
+  let separatePlans = null;
+  const quantity = {
+    input: document.getElementById("qtyPlansFile"),
+    upload: document.getElementById("qtyProposalUpload"),
+    plansUpload: document.getElementById("qtyPlansUpload"),
+    embedded: document.getElementById("qtyUseEmbedded"),
+    status: document.getElementById("qtyStatus"),
+    comparison: document.getElementById("qtyComparison"),
+    rows: document.getElementById("qtyRows"),
+    filter: document.getElementById("qtyReviewOnly"),
+    evidence: document.getElementById("qtyEvidence"),
+    evidenceTitle: document.getElementById("qtyEvidenceTitle"),
+    evidenceSources: document.getElementById("qtyEvidenceSources"),
+    evidenceStatus: document.getElementById("qtyEvidenceStatus"),
+    evidencePage: document.getElementById("qtyEvidencePage"),
+    back: document.getElementById("qtyBack"),
+  };
+
+  let quantityReturnButton;
+  let quantityRenderTask;
+  let quantityRenderVersion = 0;
+
+  function quantitySource(row, schedule = false) {
+    const documentName = (schedule ? null : separatePlans?.name) || els.pdfFile.files[0]?.name;
+    const pdf = !schedule && separatePlans ? separatePlans.pdf : viewer.pdf;
+    const name = schedule ? "Schedule" : "Plans";
+    const id = [row.line ? `Line ${row.line}` : "", row.rawCode || "Code unreadable"].filter(Boolean).join(" / ");
+    const value = row.quantity === null ? "Quantity or unit unreadable" : `${row.rawQuantity} ${row.rawUnit}`;
+    return {
+      page: row.page.num, label: `${name} p. ${row.page.num}`,
+      location: `${name} | ${documentName} | PDF page ${row.page.num}`,
+      title: `${id} | ${row.description}`, detail: `${value}${row.page.ocr ? " (OCR)" : ""}`, pdf,
+    };
+  }
+
+  function closeQuantityEvidence(restoreFocus = false) {
+    quantityRenderVersion++;
+    quantityRenderTask?.cancel();
+    quantityRenderTask = null;
+    quantity.evidence.hidden = true;
+    quantity.evidencePage.replaceChildren();
+    quantity.evidenceSources.replaceChildren();
+    if (restoreFocus) {
+      quantity.comparison.hidden = false;
+      if (quantityReturnButton?.isConnected) quantityReturnButton.focus();
+    }
+    quantityReturnButton = null;
+  }
+
+  async function showQuantityPage(source) {
+    const version = ++quantityRenderVersion;
+    quantityRenderTask?.cancel();
+    quantityRenderTask = null;
+    quantity.evidencePage.replaceChildren();
+    quantity.evidenceStatus.textContent = `Opening ${source.location}…`;
+    try {
+      const page = await source.pdf.getPage(source.page);
+      if (version !== quantityRenderVersion) return;
+      const base = page.getViewport({scale: 1});
+      const viewport = page.getViewport({scale: Math.min(2, 2600 / Math.max(base.width, base.height))});
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      canvas.setAttribute("role", "img");
+      canvas.setAttribute("aria-label", source.location);
+      quantityRenderTask = page.render({canvasContext: canvas.getContext("2d"), viewport});
+      await quantityRenderTask.promise;
+      if (version !== quantityRenderVersion) return;
+      quantity.evidencePage.append(canvas);
+      quantity.evidenceStatus.textContent = source.location;
+    } catch (err) {
+      if (version !== quantityRenderVersion) return;
+      quantity.evidenceStatus.textContent = `Could not open ${source.location}.`;
+      addLog(err?.message || String(err));
+    } finally {
+      if (version === quantityRenderVersion) quantityRenderTask = null;
+    }
+  }
+
+  function openQuantityEvidence(source, sources, returnButton) {
+    quantityReturnButton = returnButton;
+    quantity.evidenceTitle.textContent = source.title;
+    quantity.evidence.hidden = false;
+    quantity.comparison.hidden = true;
+    const pages = sources.filter((item, index) => sources.findIndex((other) =>
+      other.pdf === item.pdf && other.label === item.label) === index);
+    addSourceButtons(quantity.evidenceSources, pages, selectPage);
+    selectPage(source);
+    quantity.evidenceTitle.focus({preventScroll: true});
+    quantity.evidence.scrollIntoView({block: "start"});
+
+    function selectPage(target) {
+      Array.from(quantity.evidenceSources.children).forEach((button, index) => {
+        if (pages[index].pdf === target.pdf && pages[index].label === target.label) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
+      });
+      void showQuantityPage(target);
+    }
+  }
+
+  function appendQuantitySource(cell, source, sources) {
+    if (!source) {
+      cell.textContent = "—";
+      return;
+    }
+    const title = document.createElement("div");
+    title.textContent = source.title;
+    const details = document.createElement("div");
+    details.className = "qty-source-details";
+    const value = document.createElement("small");
+    value.textContent = source.detail;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn-ghost qty-source-link";
+    button.textContent = source.label;
+    button.addEventListener("click", () => openQuantityEvidence(source, sources, button));
+    details.append(value, button);
+    cell.append(title, details);
+  }
+
+  function clearSeparatePlans() {
+    const previous = separatePlans;
+    separatePlans = null;
+    closeQuantityEvidence();
+    if (previous?.pdf) void previous.pdf.destroy().catch((err) => addLog(err?.message || String(err)));
+  }
+
+  function applyQuantityFilter() {
+    const reviewing = quantity.filter.getAttribute("aria-pressed") === "true";
+    for (const row of quantity.rows.children) {
+      row.hidden = reviewing && row.dataset.review === "false";
+    }
+  }
+
+  function updateQuantities() {
+    if (!quantity.evidence.hidden) closeQuantityEvidence();
+    const proposalName = els.pdfFile.files[0]?.name;
+    const planPages = separatePlans ? (separatePlans.status ? [] : separatePlans.pages) : proposalPages;
+    const result = QuantityCheck.compare(proposalPages, planPages);
+    const matches = result.rows.filter(({status}) => status === "Match").length;
+    const reviewCount = result.rows.length - matches;
+    const messages = [];
+    if (proposalName) messages.push(`Proposal: ${proposalName}.`);
+    if (separatePlans) messages.push(`Separate plans: ${separatePlans.name}.`);
+    else if (result.planPages.length) messages.push("Using plans included in the proposal.");
+    if (result.schedulePages.length) messages.push(`Schedule PDF p. ${result.schedulePages.map(({num}) => num).join(", ")}.`);
+    if (result.planPages.length) messages.push(`Plans PDF p. ${result.planPages.map(({num}) => num).join(", ")}.`);
+
+    if (!proposalName) messages.push("Upload a proposal PDF to begin.");
+    else if (quantityProposalStatus) messages.push(quantityProposalStatus);
+    else if (!result.schedulePages.length) messages.push("Schedule of Items was not detected in the proposal.");
+    else if (!result.schedule.length) messages.push("Schedule of Items was found, but its item rows could not be read.");
+    if (separatePlans?.status) messages.push(separatePlans.status);
+    else if (proposalPages.length && !result.planPages.length) messages.push(separatePlans
+      ? "Summary of Quantities was not detected in the separate plans PDF."
+      : "No embedded Summary of Quantities detected. Upload a separate plans PDF.");
+    else if (result.planPages.length && !result.plan.length) messages.push("Summary of Quantities was found, but its item rows could not be read.");
+    if (result.rows.length) messages.push(`${matches} match. ${reviewCount} need review.`);
+    if (result.unreadPages.length) messages.push(`No rows read on: ${result.unreadPages.join(", ")}.`);
+    if (proposalPages.length && scanIssues.length) messages.push(`Proposal pages with incomplete extraction: ${scanIssues.join(", ")}.`);
+    if (separatePlans?.issues.length) messages.push(`Separate plans pages with incomplete extraction: ${separatePlans.issues.join(", ")}.`);
+
+    const pending = quantityProposalStatus || separatePlans?.status || !result.rows.length;
+    const needsReview = pending || reviewCount || result.unreadPages.length || scanIssues.length || separatePlans?.issues.length;
+    const summary = messages.join(" ");
+    quantity.status.textContent = summary;
+    quantity.status.className = `sssp-status ${needsReview ? "warn" : "ok"}`;
+    quantity.comparison.hidden = !result.rows.length;
+    quantity.embedded.hidden = !separatePlans;
+    quantity.filter.textContent = `Needs review (${reviewCount})`;
+    quantity.filter.disabled = !reviewCount;
+    if (!reviewCount) quantity.filter.setAttribute("aria-pressed", "false");
+    const rows = result.rows.map(({schedule, plan, status, candidates}) => {
+      const scheduleSource = schedule ? quantitySource(schedule, true) : null;
+      const planSource = plan ? quantitySource(plan) : null;
+      const alternatives = candidates.map((candidate) => quantitySource(candidate));
+      const sources = [scheduleSource, planSource, ...alternatives].filter(Boolean);
+      const tr = document.createElement("tr");
+      tr.dataset.review = String(status !== "Match");
+      const scheduleCell = tr.insertCell();
+      const planCell = tr.insertCell();
+      appendQuantitySource(scheduleCell, scheduleSource, sources);
+      appendQuantitySource(planCell, planSource, sources);
+      const statusCell = tr.insertCell();
+      statusCell.dataset.review = tr.dataset.review;
+      statusCell.textContent = status;
+      for (const candidate of alternatives) {
+        const option = document.createElement("div");
+        option.className = "qty-candidate";
+        appendQuantitySource(option, candidate, sources);
+        statusCell.append(option);
+      }
+      return tr;
+    });
+    quantity.rows.replaceChildren(...rows);
+    applyQuantityFilter();
+  }
+
+  quantity.filter.addEventListener("click", () => {
+    quantity.filter.setAttribute("aria-pressed", String(quantity.filter.getAttribute("aria-pressed") !== "true"));
+    applyQuantityFilter();
+  });
+  quantity.back.addEventListener("click", () => closeQuantityEvidence(true));
+  quantity.upload.addEventListener("click", () => els.pdfFile.click());
+  quantity.plansUpload.addEventListener("click", () => quantity.input.click());
+  quantity.embedded.addEventListener("click", () => {
+    clearSeparatePlans();
+    quantity.input.value = "";
+    updateQuantities();
+  });
+
+  const reviewFilter = document.getElementById("ssspReviewOnly");
+  let lastResultButton;
+  let evidenceNavigation = false;
+  const evidencePanel = document.getElementById("revisionEvidence");
+  const evidenceTitle = document.getElementById("revisionEvidenceTitle");
+  const evidencePages = document.getElementById("revisionEvidencePages");
+  const evidenceStatus = document.getElementById("revisionEvidenceStatus");
+  const pageHeading = document.getElementById("pdfPageHeading");
+  const pageViewport = document.querySelector("#pdf-viewer .viewer-shell");
+  const fitPageButton = document.getElementById("ocrFitPage");
+  const pageStack = pageViewport.querySelector(".canvas-stack");
+  document.getElementById("backToRevisions").addEventListener("click", () => {
+    setActiveSection("revisions", !lastResultButton?.isConnected);
+    if (lastResultButton?.isConnected) lastResultButton.focus();
+  });
   const viewer = {
     pdf: null,
     pdfBytes: null,
@@ -1042,8 +1298,10 @@ function initProposalChecker() {
     drawing: false,
     last: { x: 0, y: 0 },
     markupByPage: new Map(),
-    zoom: 1,
+    zoom: 0.5,
+    fitPage: true,
     pageTexts: new Map(),
+    extractedTexts: new Map(),
     textSelectMode: false,
   };
 
@@ -1051,6 +1309,9 @@ function initProposalChecker() {
     const clamped = Math.max(0, Math.min(100, pct));
     els.progressBar.style.width = `${clamped}%`;
     els.progressText.textContent = text;
+    if (scanRunning && quantityProposalStatus === "Reading proposal PDF…") {
+      quantity.status.textContent = `Proposal: ${els.pdfFile.files[0]?.name || "Selected PDF"}. ${text}`;
+    }
   }
 
   function addLog(line) {
@@ -1060,16 +1321,15 @@ function initProposalChecker() {
   }
 
   function setOCRRunning(running) {
-    els.startBtn.disabled = running || !els.pdfFile.files?.length;
+    scanRunning = running;
+    els.startBtn.disabled = running || !viewer.pdf;
     els.cancelBtn.disabled = !running;
     els.pdfFile.disabled = running;
+    quantity.upload.disabled = running;
     els.lang.disabled = running;
     els.scale.disabled = running;
-  }
-
-  function enableOutputActions(enabled) {
-    els.copyBtn.disabled = !enabled;
-    els.downloadBtn.disabled = !enabled;
+    els.specClear.disabled = running;
+    updateSpecButtonState();
   }
 
   function setViewerEnabled(enabled) {
@@ -1080,6 +1340,7 @@ function initProposalChecker() {
     els.markAll.disabled = !enabled;
     if (els.unmarkAll) els.unmarkAll.disabled = !enabled;
     els.zoomIn.disabled = !enabled;
+    fitPageButton.disabled = !enabled;
     els.zoomOut.disabled = !enabled;
     els.applyStamp.disabled = !enabled;
     if (els.copyPageText) els.copyPageText.disabled = !enabled;
@@ -1089,9 +1350,8 @@ function initProposalChecker() {
   }
 
   function updateSpecButtonState() {
-    const hasText = !!els.output.value.trim();
-    const hasPdf = !!viewer.pdfBytes;
-    if (els.specRun) els.specRun.disabled = !(hasText || hasPdf);
+    const hasText = proposalPages.some(({text}) => text);
+    if (els.specRun) els.specRun.disabled = scanRunning || !hasText;
   }
 
   function setTextSelectMode(enabled) {
@@ -1112,128 +1372,30 @@ function initProposalChecker() {
     }
   }
 
-  function parseUserSpecList() {
-    if (!els.specInput) return [];
-    return (els.specInput.value || "")
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const key = line.toLowerCase();
-        const compact = key.replace(/[^a-z0-9]/g, "");
-        return { title: line, number: line, compact };
-      });
-  }
-
-  function normalizeDateVariants(dateStr) {
-    const raw = (dateStr || "").trim();
-    const variants = [];
-    const m = raw.match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})/);
-    if (m) {
-      let [ , mm, dd, yy ] = m;
-      const month = mm.padStart(2, "0");
-      const day = dd.padStart(2, "0");
-      const year = yy.length === 2 ? (parseInt(yy, 10) >= 50 ? `19${yy}` : `20${yy}`) : yy;
-      const compact = `${month}${day}${year}`;
-      variants.push(compact, `${parseInt(month, 10)}${parseInt(day, 10)}${year}`);
+  function nativeLines(items) {
+    const lines = [];
+    for (const item of items.filter((item) => item.str).sort((a, b) => b.transform[5] - a.transform[5])) {
+      const y = item.transform[5];
+      const last = lines.at(-1);
+      if (last && Math.abs(last.y - y) <= 2) last.items.push(item);
+      else lines.push({ y, items: [item] });
     }
-    const digitsOnly = raw.replace(/\D+/g, "");
-    if (digitsOnly) variants.push(digitsOnly);
-    return { display: raw, variants: Array.from(new Set(variants)) };
-  }
-
-  function parsePages(rawText) {
-    const parts = rawText.split(/===== Page (\d+) =====/);
-    const pages = [];
-    for (let i = 1; i < parts.length; i += 2) {
-      const num = parseInt(parts[i], 10);
-      const body = (parts[i + 1] || "").trim();
-      if (!Number.isNaN(num) && body) {
-        const lower = body.toLowerCase();
-        pages.push({
-          num,
-          lower,
-          compact: lower.replace(/[^a-z0-9]/g, ""),
-        });
+    return lines.map(({items}) => {
+      let text = "";
+      let right;
+      for (const item of items.sort((a, b) => a.transform[4] - b.transform[4])) {
+        const x = item.transform[4];
+        const gap = x - right;
+        if (gap > Math.max(1, item.height * 0.12) && !/\s$/.test(text)) text += " ";
+        text += item.str;
+        right = x + item.width;
       }
-    }
-    if (!pages.length && rawText) {
-      const lower = rawText.toLowerCase();
-      pages.push({ num: 1, lower, compact: lower.replace(/[^a-z0-9]/g, "") });
-    }
-    return pages;
-  }
-
-  function classifySpec(entry, pages) {
-    const numberCompact = (entry.number || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const titleLower = (entry.title || "").toLowerCase();
-    const matches = pages.filter(
-      (p) =>
-        (numberCompact && p.compact.includes(numberCompact)) ||
-        (titleLower && p.lower.includes(titleLower))
-    );
-
-    if (!matches.length) {
-      return { entry, status: "missing", note: "Not found in recognized text." };
-    }
-    const foundPage = matches[0]?.num || 1;
-
-    const dateRaw = (entry.currentDate || "").trim();
-    if (!dateRaw) {
-      return {
-        entry,
-        status: "ok",
-        note: `Found in text on page ${foundPage} (no date on record).`,
-      };
-    }
-    const { display, variants } = normalizeDateVariants(dateRaw);
-    let datePage = null;
-    matches.some((p) => {
-      const hit = variants.some((v) => v && p.compact.includes(v));
-      if (hit) {
-        datePage = p.num;
-        return true;
-      }
-      return false;
-    });
-    if (!datePage) {
-      const anyPage = pages.find((p) => variants.some((v) => v && p.compact.includes(v)));
-      if (anyPage) datePage = anyPage.num;
-    }
-
-    if (datePage) {
-      return {
-        entry,
-        status: "ok",
-        note: `Found with date (${display || dateRaw}) on page ${datePage}.`,
-      };
-    }
-    return {
-      entry,
-      status: "warn",
-      note: `Found on page ${foundPage}, but date (${display || dateRaw}) not detected.`,
-    };
-  }
-
-  async function getNativePdfText() {
-    if (!viewer.pdfBytes || !pdfjsLib) return "";
-    try {
-      const pdf = await pdfjsLib.getDocument({ data: viewer.pdfBytes }).promise;
-      const parts = [];
-      for (let pageNum = 1; pageNum <= pdf.numPages; pageNum += 1) {
-        const page = await pdf.getPage(pageNum);
-        const content = await page.getTextContent();
-        const text = content.items.map((it) => it.str || "").join(" ");
-        parts.push(`\n\n===== Page ${pageNum} =====\n\n${text}`);
-      }
-      return parts.join("\n");
-    } catch (err) {
-      console.error("Native PDF text extraction failed", err);
-      return "";
-    }
+      return text.trim();
+    }).join("\n");
   }
 
   async function getPageText(pageNum) {
+    if (viewer.extractedTexts.has(pageNum)) return viewer.extractedTexts.get(pageNum);
     if (viewer.pageTexts.has(pageNum)) return viewer.pageTexts.get(pageNum);
     if (!viewer.pdf) return "";
     const page = await viewer.pdf.getPage(pageNum);
@@ -1243,109 +1405,130 @@ function initProposalChecker() {
     return text;
   }
 
-  async function runSpecCheck() {
-    if (!els.output || !els.specResults || !els.specStatus) return;
-    if (!specListState.entries.length) {
-      els.specStatus.className = "sssp-status warn";
-      els.specStatus.textContent = "Spec list failed to load. Ensure data/WhereandWhenList.csv is accessible.";
-      els.specResults.innerHTML = "";
-      return;
+  const specLabels = {
+    ok: "Current",
+    outdated: "Outdated",
+    different: "Different date",
+    conflict: "Conflicting dates",
+    noDate: "Proposal date unreadable",
+    missing: "Provision page not found",
+    unknown: "Not in master CSV",
+    noMasterDate: "No comparable master date",
+  };
+
+  function resultSources(result) {
+    const sources = result.provisionPages.map(({page, date}) => ({
+      page, label: `Provision p. ${page}${date ? ` · ${date}` : ""}`,
+      description: date ? `Revision date found: ${date}.` : "Provision page found. Review its header for the revision date.",
+    }));
+    if (result.listingPage) sources.push({
+      page: result.listingPage, label: `Listing p. ${result.listingPage}`,
+      description: "SS/SP listing page. Locate the provision by title or number.",
+    });
+    return sources;
+  }
+
+  function addSourceButtons(container, sources, openSource) {
+    container.replaceChildren();
+    for (const source of sources) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn-ghost";
+      button.textContent = source.label;
+      button.dataset.pdfPage = String(source.page);
+      button.addEventListener("click", () => openSource(source, button));
+      container.appendChild(button);
     }
-    let text = (els.output.value || "").trim();
-    if (!text && viewer.pdfBytes) {
-      els.specStatus.className = "sssp-status";
-      els.specStatus.textContent = "No OCR text yet. Trying direct PDF text (no OCR)...";
-      text = (await getNativePdfText()).trim();
-      if (!els.output.value && text) {
-        els.output.value = text;
+  }
+
+  async function openEvidence(result, source, returnTo) {
+    if (!viewer.pdf || evidenceNavigation || source.page > viewer.pageCount) return;
+    evidenceNavigation = true;
+    if (returnTo) {
+      lastResultButton = returnTo;
+      evidenceTitle.textContent = result.entry.title;
+      addSourceButtons(evidencePages, resultSources(result), (next) => openEvidence(result, next));
+    }
+    evidencePanel.hidden = false;
+    setActiveSection("viewer");
+    evidenceStatus.textContent = `Opening PDF page ${source.page}…`;
+    try {
+      await goToPage(source.page);
+      pageViewport.scrollTop = 0;
+      evidenceStatus.textContent = `PDF page ${source.page}. ${source.description}`;
+      for (const button of evidencePages.children) {
+        if (Number(button.dataset.pdfPage) === source.page) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
       }
+      pageHeading.focus({preventScroll: true});
+    } catch (err) {
+      evidenceStatus.textContent = `Could not open PDF page ${source.page}. Try the page number control.`;
+      addLog(err?.message || String(err));
+    } finally {
+      evidenceNavigation = false;
     }
-    if (!text) {
-      els.specStatus.className = "sssp-status";
-      els.specStatus.textContent = "No text available. Run OCR or select a PDF first.";
-      els.specResults.innerHTML = "";
+  }
+
+  async function runSpecCheck() {
+    await specListReady;
+    const pages = proposalPages;
+    const requested = els.specInput.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    resetResultList();
+    els.specStatus.className = "sssp-status warn";
+    if (!specListState.entries.length) {
+      setSpecReport("Could not load the master CSV. Select WhereandWhenList.csv in the revision checker.");
       return;
     }
-    const textLower = text.toLowerCase();
-    const pages = parsePages(text);
-    const userEntries = parseUserSpecList();
-    const targets =
-      userEntries.length > 0
-        ? userEntries.map((ue) => {
-            const match =
-              specListState.byKey[ue.title.toLowerCase()] ||
-              specListState.byKey[ue.number.toLowerCase()] ||
-              specListState.entries.find(
-                (e) =>
-                  e.title.toLowerCase() === ue.title.toLowerCase() ||
-                  e.number.toLowerCase() === ue.number.toLowerCase()
-              );
-            if (!match) {
-              return { ...ue, currentDate: "", category: "Unknown", notInCsv: true };
-            }
-            return match;
-          })
-        : specListState.entries;
+    if (!pages.length) {
+      setSpecReport("Select a proposal PDF to start the check.");
+      return;
+    }
+    const {results, listingPages} = SpecRevision.check(pages, specListState.entries, requested);
+    const summary = [];
+    if (listingPages.length) summary.push(`SS/SP listing found on PDF page(s) ${listingPages.join(", ")}.`);
+    if (!results.length) summary.push(listingPages.length
+      ? "No SS/SP rows could be read. Try a higher render scale and rerun OCR."
+      : "No SS/SP listing detected. Try a higher render scale or enter provision numbers or titles.");
+    else {
+      const current = results.filter(({status}) => status === "ok").length;
+      summary.push(`${results.length} entries checked. ${current} current. ${results.length - current} need review.`);
+      if (current === results.length && !scanIssues.length) els.specStatus.className = "sssp-status ok";
+    }
+    if (scanIssues.length) summary.push(`Pages requiring manual review: ${scanIssues.join(", ")}.`);
+    setSpecReport(summary.join(" "), results);
 
-    const results = targets.map((entry) => classifySpec(entry, pages));
 
-    const missingCount = results.filter((r) => r.status === "missing").length;
-    const warnCount = results.filter((r) => r.status === "warn").length;
-    const unknownCount = results.filter((r) => r.entry.notInCsv).length;
-
-    const statusClass =
-      missingCount === 0 && warnCount === 0
-        ? "sssp-status ok"
-        : warnCount || missingCount
-        ? "sssp-status warn"
-        : "sssp-status";
-    const summaryParts = [];
-    summaryParts.push(`Checked ${results.length} SS/SP entries.`);
-    if (missingCount) summaryParts.push(`${missingCount} missing.`);
-    if (warnCount) summaryParts.push(`${warnCount} need date verification.`);
-    if (unknownCount) summaryParts.push(`${unknownCount} not in Where/When list.`);
-    if (!missingCount && !warnCount && !unknownCount)
-      summaryParts.push("All found; dates verified.");
-
-    els.specStatus.className = statusClass;
-    els.specStatus.textContent = summaryParts.join(" ");
-
-    els.specResults.innerHTML = "";
+    reviewFilter.textContent = `Needs review (${results.filter(({status}) => status !== "ok").length})`;
+    reviewFilter.disabled = !results.length;
     results.forEach((res) => {
       const wrap = document.createElement("div");
       wrap.className = "sssp-item";
+      wrap.dataset.status = res.status;
 
       const header = document.createElement("div");
       header.className = "sssp-item-header";
 
-      const title = document.createElement("h5");
+      const sources = resultSources(res);
+      const canJump = viewer.pdf && sources.length;
+      const title = document.createElement(canJump ? "button" : "h5");
       title.className = "sssp-title";
       title.textContent = `${res.entry.title || "Untitled"} (${res.entry.number || "No number"})`;
 
+      if (canJump) {
+        title.type = "button";
+        title.classList.add("sssp-result-button");
+        title.setAttribute("aria-label", `Open ${res.entry.title} on PDF page ${sources[0].page}`);
+        title.addEventListener("click", () => openEvidence(res, sources[0], title));
+      }
+
       const pill = document.createElement("span");
-      const pillClass =
-        res.status === "ok"
-          ? "ok"
-          : res.status === "warn"
-          ? "warn"
-          : res.status === "missing"
-          ? "warn"
-          : "info";
-      const pillLabel =
-        res.status === "ok"
-          ? "Current"
-          : res.status === "warn"
-          ? "Date missing"
-          : res.status === "missing"
-          ? "Not found"
-          : "Found";
-      pill.className = `sssp-pill ${pillClass}`;
-      pill.textContent = pillLabel;
+      pill.className = `sssp-pill ${res.status === "ok" ? "ok" : "warn"}`;
+      pill.textContent = specLabels[res.status];
 
       const meta = document.createElement("div");
       meta.className = "sssp-meta";
       const cat = res.entry.category ? `${res.entry.category}` : "";
-      const date = res.entry.currentDate ? `Current date: ${res.entry.currentDate}` : "";
+      const date = res.entry.currentDate ? `Master date: ${res.entry.currentDate}` : "";
       meta.textContent = [cat, date].filter(Boolean).join(" | ");
 
       const note = document.createElement("div");
@@ -1357,15 +1540,65 @@ function initProposalChecker() {
       wrap.appendChild(header);
       if (meta.textContent) wrap.appendChild(meta);
       wrap.appendChild(note);
+      if (canJump) {
+        const links = document.createElement("div");
+        links.className = "sssp-page-links";
+        addSourceButtons(links, sources, (source, button) => openEvidence(res, source, button));
+        wrap.appendChild(links);
+      }
       els.specResults.appendChild(wrap);
     });
   }
 
+  function setSpecReport(summary, results = []) {
+    els.specStatus.textContent = summary;
+    automatedReview.revisions = {
+      active: Boolean(els.pdfFile.files[0]),
+      summary: [els.pdfFile.files[0]?.name, summary,
+        results.length ? `Master CSV: ${specMasterName}.` : ""].filter(Boolean).join(" | "),
+      rows: results.map((item) => ({
+        title: `${specLabels[item.status]} | ${item.entry.title || "Untitled"} (${item.entry.number || "no number"})`,
+        review: item.status !== "ok",
+        details: [
+          `Master revision date: ${item.entry.currentDate || "Unavailable"}`,
+          item.listingPage ? `SS/SP listing: proposal PDF p. ${item.listingPage}${item.listingDates.length
+            ? ` | Listed date: ${item.listingDates.join(", ")}` : ""}` : "No listing page recorded.",
+          item.provisionPages.length ? `Provision found: ${item.provisionPages.map(({page, date}) =>
+            `p. ${page} (${date || "date unreadable"})`).join(", ")}` : "No provision page identified.",
+        ].filter(Boolean),
+      })),
+    };
+  }
+
+  function resetResultList() {
+    els.specResults.replaceChildren();
+    reviewFilter.textContent = "Needs review";
+    reviewFilter.disabled = true;
+    reviewFilter.setAttribute("aria-pressed", "false");
+  }
+
+  reviewFilter.addEventListener("click", () => {
+    const reviewOnly = reviewFilter.getAttribute("aria-pressed") !== "true";
+    reviewFilter.setAttribute("aria-pressed", String(reviewOnly));
+    for (const card of els.specResults.querySelectorAll(".sssp-item")) {
+      card.hidden = reviewOnly && card.dataset.status === "ok";
+    }
+    const empty = els.specResults.querySelector(".sssp-filter-empty");
+    if (empty) empty.remove();
+    if (reviewOnly && !els.specResults.querySelector(".sssp-item:not([hidden])")) {
+      const message = document.createElement("p");
+      message.className = "sssp-filter-empty";
+      message.setAttribute("role", "status");
+      message.textContent = "No entries need review.";
+      els.specResults.appendChild(message);
+    }
+  });
+
   function clearSpecResults() {
-    if (els.specResults) els.specResults.innerHTML = "";
+    resetResultList();
     if (els.specStatus) {
       els.specStatus.className = "sssp-status";
-      els.specStatus.textContent = "Load a PDF and run OCR to enable the check.";
+      setSpecReport(els.pdfFile.files[0] ? "SS/SP results cleared or pending." : "Select a proposal PDF to check revisions automatically.");
     }
   }
 
@@ -1400,6 +1633,10 @@ function initProposalChecker() {
     await saveCurrentMarkup();
     viewer.pageNum = next;
     await renderPage(viewer.pageNum);
+    if (!evidenceNavigation && !evidencePanel.hidden) {
+      evidenceStatus.textContent = `Viewing PDF page ${viewer.pageNum}. Select a source above to return to the provision or listing.`;
+      for (const button of evidencePages.children) button.removeAttribute("aria-current");
+    }
   }
 
   function ensureDepsLoaded() {
@@ -1427,15 +1664,25 @@ function initProposalChecker() {
   // Upload handlers
   els.pdfFile.addEventListener("change", async () => {
     const file = els.pdfFile.files?.[0];
+    // Clear results tied to the previous job when another proposal is selected.
+    if (viewer.pdf) {
+      clearSeparatePlans();
+      quantity.input.value = "";
+    }
+    quantityProposalStatus = file ? "Reading proposal PDF…" : "";
+    scanIssues = [];
+    evidencePanel.hidden = true;
+    lastResultButton = null;
     els.log.textContent = "";
-    els.output.value = "";
-    enableOutputActions(false);
+    proposalPages = [];
     clearSpecResults();
     updateSpecButtonState();
     cancelOcrRequested = false;
+    updateQuantities();
 
     if (!file) {
       setProgress(0, "No file selected.");
+      viewer.pdfBytes = null;
       viewer.pdf = null;
       viewer.pageCount = 0;
       viewer.pageNum = 0;
@@ -1446,50 +1693,25 @@ function initProposalChecker() {
     }
 
     setProgress(0, `Selected: ${file.name}`);
-    els.startBtn.disabled = false;
+    setOCRRunning(true);
+    els.specStatus.textContent = "Loading proposal and locating the SS/SP listing…";
 
     try {
       const bytes = await file.arrayBuffer();
       await loadPdfIntoViewer(bytes);
       addLog("PDF loaded for viewing and markup.");
+      await scanProposal(false);
     } catch (err) {
       addLog(`Failed to load PDF: ${err?.message || String(err)}`);
+      viewer.pdf = null;
+      viewer.pdfBytes = null;
       setViewerEnabled(false);
+      setSpecReport("Unable to load the proposal. See the upload log.");
+      quantityProposalStatus = "Unable to read the proposal PDF.";
+      updateQuantities();
+    } finally {
+      setOCRRunning(false);
     }
-  });
-
-  // Output actions
-  els.clearBtn.addEventListener("click", () => {
-    els.output.value = "";
-    els.log.textContent = "";
-    const file = els.pdfFile.files?.[0];
-    setProgress(0, file ? `Selected: ${file.name}` : "No file selected.");
-    enableOutputActions(false);
-    clearSpecResults();
-    updateSpecButtonState();
-  });
-
-  els.copyBtn.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(els.output.value);
-      addLog("Copied OCR text to clipboard.");
-    } catch {
-      addLog("Copy failed. Your browser may block clipboard access.");
-    }
-  });
-
-  els.downloadBtn.addEventListener("click", () => {
-    const text = els.output.value || "";
-    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "ocr-output.txt";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    addLog("Downloaded ocr-output.txt");
   });
 
   if (els.copyPageText) {
@@ -1510,10 +1732,6 @@ function initProposalChecker() {
       setTextSelectMode(!viewer.textSelectMode);
       await renderPage(viewer.pageNum);
     });
-  }
-
-  if (els.output) {
-    els.output.addEventListener("input", updateSpecButtonState);
   }
 
   if (els.specRun) {
@@ -1541,24 +1759,39 @@ function initProposalChecker() {
   });
 
   els.startBtn.addEventListener("click", async () => {
-    const file = els.pdfFile.files?.[0];
-    if (!file) return;
-
-    cancelOcrRequested = false;
-    els.output.value = "";
-    enableOutputActions(false);
+    if (!viewer.pdf || scanRunning) return;
     setOCRRunning(true);
-
     try {
-      if (viewer.pdf) await saveCurrentMarkup();
-      const bytes = viewer.pdfBytes || (await file.arrayBuffer());
-      await runOcrOnPdfBytes(bytes);
-      if (!cancelOcrRequested && els.output.value.trim()) enableOutputActions(true);
+      await scanProposal(true);
     } catch (err) {
-      addLog(`OCR error: ${err?.message || String(err)}`);
+      setSpecReport("Could not finish checking revisions. See the upload log.");
+      if (!proposalPages.length) {
+        quantityProposalStatus = "The proposal scan did not finish.";
+        updateQuantities();
+      }
+      addLog(err?.message || String(err));
     } finally {
       setOCRRunning(false);
     }
+  });
+
+  let specMasterName = "WhereandWhenList.csv";
+  const masterFile = document.getElementById("ssspMasterFile");
+  masterFile.addEventListener("change", async () => {
+    const file = masterFile.files[0];
+    if (!file) return;
+    await specListReady;
+    const rows = parseCsv(await file.text());
+    const required = ["category", "number", "title", "current date"];
+    if (!rows.length || !required.every((name) => rows[0].some((cell) => cell.trim().toLowerCase() === name)) || rows.length < 2) {
+      resetResultList();
+      els.specStatus.className = "sssp-status warn";
+      setSpecReport("Select WhereandWhenList.csv with Category, Number, Title, and Current Date columns.");
+      return;
+    }
+    hydrateSpecList(rows);
+    specMasterName = file.name;
+    if (!scanRunning && proposalPages.length) await runSpecCheck();
   });
 
   // Tool selection
@@ -1674,8 +1907,13 @@ function initProposalChecker() {
 
     viewer.pdf = await pdfjsLib.getDocument({ url: viewer.pdfUrl }).promise;
     viewer.pageCount = viewer.pdf.numPages;
+    viewer.zoom = 0.5;
+    viewer.fitPage = true;
+    els.zoomValue.textContent = "50%";
     viewer.pageNum = 1;
     viewer.pageTexts.clear();
+    viewer.extractedTexts.clear();
+    viewer.markupByPage.clear();
 
     viewer.pdfCtx = els.pdfCanvas.getContext("2d");
     viewer.markupCtx = els.markupCanvas.getContext("2d");
@@ -1689,13 +1927,14 @@ function initProposalChecker() {
 
   async function renderPage(pageNum) {
     const page = await viewer.pdf.getPage(pageNum);
-    const scale = Number(els.scale.value || 2) * viewer.zoom;
+    const scale = 2 * viewer.zoom;
     const viewport = page.getViewport({ scale });
 
     els.pdfCanvas.width = Math.floor(viewport.width);
     els.pdfCanvas.height = Math.floor(viewport.height);
     els.markupCanvas.width = els.pdfCanvas.width;
     els.markupCanvas.height = els.pdfCanvas.height;
+    fitPageToViewport();
     viewer.pageNum = pageNum;
     syncPageControls();
 
@@ -1791,7 +2030,30 @@ function initProposalChecker() {
     }
   }
 
-  function setZoom(next) {
+  function fitPageToViewport() {
+    if (!viewer.fitPage || pageViewport.clientWidth <= 20 || pageViewport.clientHeight <= 20 ||
+      !els.pdfCanvas.width || !els.pdfCanvas.height) {
+      pageStack.style.zoom = "";
+      return;
+    }
+    const availableWidth = pageViewport.clientWidth - 20;
+    const availableHeight = pageViewport.clientHeight - 20;
+    pageStack.style.zoom = String(Math.min(1, availableWidth / els.pdfCanvas.width,
+      availableHeight / els.pdfCanvas.height));
+  }
+
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(fitPageToViewport);
+    observer.observe(pageViewport);
+  }
+
+  fitPageButton.addEventListener("click", async () => {
+    await saveCurrentMarkup();
+    setZoom(0.5, true);
+  });
+
+  function setZoom(next, fitPage = false) {
+    viewer.fitPage = fitPage;
     const clamped = Math.max(0.5, Math.min(3, next));
     viewer.zoom = clamped;
     els.zoomValue.textContent = `${Math.round(clamped * 100)}%`;
@@ -1895,11 +2157,14 @@ function initProposalChecker() {
   // Export marked PDF
   async function exportMarkedPdf() {
     try {
-      addLog("Exporting marked PDF...");
-      const pdfDoc = await PDFLib.PDFDocument.load(viewer.pdfBytes);
+      addLog("Exporting marked PDF and review report...");
+      const proposalBytes = viewer.pdfBytes;
+      const markup = new Map(viewer.markupByPage);
+      const report = await buildReviewPdf();
+      const pdfDoc = await PDFLib.PDFDocument.load(proposalBytes);
       const pages = pdfDoc.getPages();
       for (let i = 0; i < pages.length; i++) {
-        const overlay = viewer.markupByPage.get(i + 1);
+        const overlay = markup.get(i + 1);
         if (!overlay) continue;
         const pngBytes = await fetch(overlay).then((r) => r.arrayBuffer());
         const pngImage = await pdfDoc.embedPng(pngBytes);
@@ -1907,17 +2172,20 @@ function initProposalChecker() {
         const { width, height } = page.getSize();
         page.drawImage(pngImage, { x: 0, y: 0, width, height });
       }
+      const reportPdf = await PDFLib.PDFDocument.load(report.output("arraybuffer"));
+      const reportPages = await pdfDoc.copyPages(reportPdf, reportPdf.getPageIndices());
+      reportPages.forEach((page) => pdfDoc.addPage(page));
       const outBytes = await pdfDoc.save();
       const blob = new Blob([outBytes], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "marked-output.pdf";
+      a.download = "marked-proposal-review.pdf";
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      addLog("Export complete: marked-output.pdf");
+      addLog("Export complete: marked-proposal-review.pdf");
     } catch (err) {
       addLog(`Export failed: ${err?.message || String(err)}`);
     }
@@ -1927,7 +2195,7 @@ function initProposalChecker() {
   async function markAllPages() {
     try {
       addLog("Marking all pages with a strike...");
-      const scale = Number(els.scale.value || 2) * viewer.zoom;
+      const scale = 2 * viewer.zoom;
       const { pageCount } = viewer;
       for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
         const page = await viewer.pdf.getPage(pageNum);
@@ -1967,65 +2235,192 @@ function initProposalChecker() {
     }
   }
 
-  // OCR runner
-  async function runOcrOnPdfBytes(pdfBytes) {
-    const lang = els.lang.value || "eng";
-    const scale = Number(els.scale.value || 2);
-    addLog("Starting OCR...");
-    setProgress(1, "Loading PDF for OCR...");
-    const pdf = await pdfjsLib.getDocument({ data: pdfBytes }).promise;
-    const totalPages = pdf.numPages;
-    addLog(`Pages detected: ${totalPages}`);
-    addLog(`OCR language: ${lang}`);
-    addLog(`Render scale: ${scale}x`);
+  function createPageOcr() {
+    let workerPromise;
+    const language = els.lang.value || "eng";
+    const mode = async (worker, pageMode) => worker.setParameters({tessedit_pageseg_mode: pageMode});
 
-    const worker = await Tesseract.createWorker(lang, 1, {
-      logger: (m) => {
-        if (typeof m.progress === "number") {
-          const pct = Math.round(m.progress * 100);
-          addLog(`${m.status}: ${pct}%`);
+    return {
+      async read(page, canvas, {forceOcr = false, plansOnly = false, nativeText = ""} = {}) {
+        workerPromise ??= Tesseract.createWorker(language, 1);
+        const worker = await workerPromise;
+        const base = page.getViewport({scale: 1});
+        const preferred = Math.max(forceOcr ? 1 : 3, Number(els.scale.value || 2));
+        const viewport = page.getViewport({scale: Math.min(preferred, 3000 / Math.max(base.width, base.height))});
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        await page.render({canvasContext: canvas.getContext("2d"), viewport}).promise;
+
+        let scanned = "";
+        if (!plansOnly) {
+          await mode(worker, "6");
+          scanned = (await worker.recognize(canvas)).data.text.trim();
+          if (QuantityCheck.isSchedule(scanned)) return scanned;
+        }
+        let planFound = QuantityCheck.isPlan(scanned) || QuantityCheck.isPlan(nativeText);
+        if (!planFound && (plansOnly || forceOcr || base.width > base.height || /QUANTIT/i.test(scanned))) {
+          // Sparse OCR on the upper part of the sheet finds the title even when
+          // the table grid interferes with block OCR.
+          const header = document.createElement("canvas");
+          header.width = canvas.width;
+          header.height = Math.ceil(canvas.height * 0.42);
+          header.getContext("2d").drawImage(canvas, 0, 0);
+          await mode(worker, "11");
+          planFound = QuantityCheck.isPlan((await worker.recognize(header)).data.text);
+        }
+        if (planFound) {
+          QuantityCheck.removeTableRules(canvas);
+          await mode(worker, "6");
+          const table = (await worker.recognize(canvas)).data.text.trim();
+          if (table) return QuantityCheck.isPlan(table) ? table : `SUMMARY OF QUANTITIES\n${table}`;
+        }
+        return scanned;
+      },
+      async close() {
+        if (!workerPromise) return;
+        try {
+          await (await workerPromise).terminate();
+        } catch (err) {
+          addLog(`OCR worker: ${err?.message || String(err)}`);
         }
       },
-    });
+    };
+  }
 
+  function pageNativeText(page, items) {
+    const viewport = page.getViewport({scale: 1});
+    return nativeLines(items.map((item) => item.str ? {
+      ...item,
+      transform: [...item.transform.slice(0, 4),
+        ...viewport.convertToViewportPoint(item.transform[4], item.transform[5]).map((value, index) => index ? -value : value)],
+    } : item));
+  }
+
+  quantity.input.addEventListener("change", async () => {
+    const file = quantity.input.files[0];
+    if (!file) return;
+    clearSeparatePlans();
+    const source = {name: file.name, pages: [], issues: [], status: "Loading separate plans…"};
+    separatePlans = source;
+    updateQuantities();
+    quantity.input.disabled = true;
+    quantity.plansUpload.disabled = true;
+    const ocr = createPageOcr();
+    const canvas = document.createElement("canvas");
+    let pdf;
+    let ready = false;
     try {
-      for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
-        if (cancelOcrRequested) break;
-        const basePct = Math.round(((pageNum - 1) / totalPages) * 100);
-        setProgress(basePct, `Rendering page ${pageNum} of ${totalPages}...`);
-        addLog(`Rendering OCR page ${pageNum}/${totalPages}`);
-
-        const page = await pdf.getPage(pageNum);
-        const viewport = page.getViewport({ scale });
-        const canvas = els.hiddenCanvas;
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        canvas.width = Math.floor(viewport.width);
-        canvas.height = Math.floor(viewport.height);
-        await page.render({ canvasContext: ctx, viewport }).promise;
-
-        if (cancelOcrRequested) break;
-        setProgress(basePct, `OCR page ${pageNum} of ${totalPages}...`);
-        addLog(`Running OCR on page ${pageNum}/${totalPages}`);
-
-        const result = await worker.recognize(canvas);
-        const text = (result?.data?.text || "").trim();
-        const pageHeader = `\n\n===== Page ${pageNum} =====\n\n`;
-        els.output.value += pageHeader + (text.length ? text : "[No text detected]");
-        const pct = Math.round((pageNum / totalPages) * 100);
-        setProgress(pct, `Done page ${pageNum} of ${totalPages}. (${pct}%)`);
+      pdf = await pdfjsLib.getDocument({data: await file.arrayBuffer()}).promise;
+      for (let num = 1; num <= pdf.numPages && separatePlans === source; num++) {
+        source.status = `Reading separate plans page ${num} of ${pdf.numPages}…`;
+        updateQuantities();
+        let text = "";
+        let scanned = false;
+        try {
+          const page = await pdf.getPage(num);
+          try {
+            text = pageNativeText(page, (await page.getTextContent()).items);
+          } catch (err) {
+            addLog(`Plans page ${num} text layer could not be read. Trying OCR.`);
+          }
+          const recognized = await ocr.read(page, canvas, {plansOnly: true, nativeText: text});
+          if (QuantityCheck.preferTableText(text, recognized, true)) {
+            text = recognized;
+            scanned = true;
+          }
+        } catch (err) {
+          source.issues.push(num);
+          addLog(`Plans page ${num} extraction failed: ${err?.message || String(err)}`);
+        }
+        source.pages.push({num, text, ocr: scanned});
       }
-
-      if (cancelOcrRequested) {
-        setProgress(0, "Cancelled.");
-        addLog("OCR cancelled by user.");
-      } else {
-        setProgress(100, "OCR complete.");
-        addLog("OCR completed.");
-        await runSpecCheck();
-        updateSpecButtonState();
-      }
+      ready = true;
+    } catch (err) {
+      source.status = "Unable to open the separate plans PDF.";
+      addLog(`Plans PDF: ${err?.message || String(err)}`);
     } finally {
-      await worker.terminate();
+      await ocr.close();
+      try {
+        if (ready && separatePlans === source) {
+          source.pdf = pdf;
+          source.status = "";
+        } else if (pdf) {
+          await pdf.destroy();
+        }
+      } finally {
+        quantity.input.disabled = false;
+        quantity.plansUpload.disabled = false;
+        if (separatePlans === source) updateQuantities();
+      }
+    }
+  });
+
+  async function scanProposal(forceOcr) {
+    cancelOcrRequested = false;
+    scanIssues = [];
+    proposalPages = [];
+    resetResultList();
+    els.specStatus.className = "sssp-status";
+    setSpecReport("Reading proposal PDF…");
+    quantityProposalStatus = "Reading proposal PDF…";
+    updateQuantities();
+    const pdf = viewer.pdf;
+    const pages = [];
+    viewer.extractedTexts.clear();
+    const ocr = createPageOcr();
+    try {
+      for (let num = 1; num <= pdf.numPages && !cancelOcrRequested; num += 1) {
+        const progress = Math.round((num - 1) / pdf.numPages * 100);
+        setProgress(progress, `Reading page ${num} of ${pdf.numPages}…`);
+        els.specStatus.textContent = `Checking proposal page ${num} of ${pdf.numPages}…`;
+        let text = "";
+        let usedOcr = false;
+        try {
+          const page = await pdf.getPage(num);
+          try {
+            text = pageNativeText(page, (await page.getTextContent()).items);
+          } catch (err) {
+            addLog(`Page ${num} text layer could not be read. Trying OCR.`);
+          }
+          // A sparse layer may be only a printed page number on a scanned sheet.
+          const scant = text.replace(/[^a-z0-9]/gi, "").length < 250;
+          const nativePlan = QuantityCheck.isPlan(text);
+          const nativeSchedule = QuantityCheck.isSchedule(text);
+          if (forceOcr || scant || nativePlan || nativeSchedule) {
+            setProgress(progress, `Reading scanned page ${num} of ${pdf.numPages}…`);
+            const scanned = await ocr.read(page, els.hiddenCanvas, {forceOcr, nativeText: text});
+            const betterTable = (nativePlan && QuantityCheck.preferTableText(text, scanned, true)) ||
+              (nativeSchedule && QuantityCheck.preferTableText(text, scanned));
+            const betterPage = !nativePlan && !nativeSchedule && (forceOcr || !text || SpecRevision.isListing(scanned) ||
+              QuantityCheck.isPlan(scanned) || QuantityCheck.isSchedule(scanned) ||
+              (!SpecRevision.isListing(text) && scanned.length > text.length));
+            if (scanned && (betterTable || betterPage)) {
+              text = scanned;
+              usedOcr = true;
+            }
+            if (!text) scanIssues.push(num);
+          }
+        } catch (err) {
+          scanIssues.push(num);
+          addLog(`Page ${num} could not be fully read: ${err?.message || String(err)}`);
+        }
+        if (text) viewer.extractedTexts.set(num, text);
+        pages.push({num, text, ocr: usedOcr});
+      }
+      if (cancelOcrRequested) {
+        setProgress(0, "Scan cancelled.");
+        setSpecReport("Scan cancelled. Use Start OCR to retry.");
+        quantityProposalStatus = "Proposal scan cancelled. Use Start OCR in the revision checker to retry.";
+        updateQuantities();
+        return;
+      }
+      proposalPages = pages;
+      quantityProposalStatus = "";
+      updateQuantities();
+      setProgress(100, scanIssues.length ? "Scan finished with pages to review." : "Proposal scan complete.");
+      await runSpecCheck();
+    } finally {
+      await ocr.close();
     }
   }
 
@@ -2034,7 +2429,7 @@ function initProposalChecker() {
   setOCRRunning(false);
   setViewerEnabled(false);
   setActiveTool("pen");
-  setZoom(1);
+  setZoom(0.5, true);
   updateSpecButtonState();
   setTextSelectMode(false);
 }
@@ -2131,18 +2526,21 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  // Toggle between checklist and checker views
+  // Switch between the checklist, revision results, and PDF viewer.
   const sectionButtons = Array.from(document.querySelectorAll("[data-section-target]"));
   const sections = Array.from(document.querySelectorAll("[data-section]"));
-  function setActiveSection(name) {
+  function setActiveSection(name, scroll = true) {
     sectionButtons.forEach((btn) => {
-      btn.classList.toggle("active", btn.getAttribute("data-section-target") === name);
+      const active = btn.getAttribute("data-section-target") === name;
+      btn.classList.toggle("active", active);
+      if (active) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
     });
     sections.forEach((sec) => {
       sec.classList.toggle("section-hidden", sec.getAttribute("data-section") !== name);
     });
     const target = document.querySelector(`[data-section='${name}']`);
-    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (target && scroll) target.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   sectionButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2153,6 +2551,6 @@ document.addEventListener("DOMContentLoaded", () => {
   setActiveSection("checklist");
 
   // Start proposal checker module
-  initProposalChecker();
-  loadSpecListCsv();
+  initProposalChecker(setActiveSection);
+  specListReady = loadSpecListCsv();
 });
