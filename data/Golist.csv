@@ -1,39 +1,38 @@
 Call No.,Job No.,District,County(ies),FAP No.,Job Name,Route / Section,APHN
-5,110614,1,Crittenden,CMAQ,I-55 - Hwy. 77 (Marion) (S),64,Y
-10,110812,1,Phillips,"NHPP, PROTECT & BIP",Hwy. 49 Mississippi River Bridge Rehab. (F),49,Y
-20,A10058,1,Phillips,NHPP & Act 416,Monroe Co. Line - Co. Rd. 625 (S),49,Y
-30,A10060,1,Crittenden,NHPP & Act 416,I-40 - Hwy. 147 (S),218,Y
-40,A20042,2,Grant,"STBGP, Safety & Act 416",Saline Co. Line - Hwy. 167B (S),35,Y
-50,A20043,2,Chicot,NHPP & Act 416,Hwy. 82 - Louisiana St. Line (Sel. Secs.) (S),65,Y
-60,A30048,3,Sevier,STBGP & Act 416,Hwy. 71 - Howard Co. Line (S),27,Y
-70,A30051,3,Miller,STBGP & Act 416,Hwy. 71 - Co. Rd. 28 (S),237,Y
-80,40788,4,Crawford & Franklin,NHPP,Hwy. 64 Strs. & Apprs. (Mulberry) (S),64,Y
-90,A40061,4,Scott,STBGP & Act 416,Oklahoma State Line - Hwy. 71 (S),28,N
-100,A50051,5,Fulton,STBGP & Act 416,Hwy. 62 - Hwy. 395 (Salem) (S),9,Y
-110,A50053,5,Independence,"STBGP, Safety & Act 416",Hwy. 167 - Hwy. 122 (S),14,N
+010,110812,1,Phillips,"NHPP, PROTECT & BIP",Hwy. 49 Mississippi River Bridge Rehab. (F),49,Y
+020,A10058,1,Phillips,NHPP & Act 416,Monroe Co. Line – Co. Rd. 625 (S),49,Y
+040,A20042,2,Grant,"STBGP, Safety & Act 416",Saline Co. Line – Hwy. 167B (S),35,Y
+050,A20043,2,Chicot,NHPP & Act 416,Hwy. 82 – Louisiana St. Line (S),65,Y
+060,A30048,3,Howard & Sevier,STBGP & Act 416,Hwy. 71 – Howard Co. Line (S),27,Y
+070,A30051,3,Miller,STBGP & Act 416,Hwy. 71 – Co. Rd. 28 (S),237,Y
+090,A40061,4,Scott,STBGP & Act 416,Oklahoma State Line – Hwy. 71 (S),28,N
+100,A50051,5,Fulton,STBGP & Act 416,Hwy. 62 – Hwy. 395 (Salem) (S),9,Y
+110,A50053,5,Independence,"STBGP, Safety & Act 416",Hwy. 167 – Hwy. 122 (S) ,14,N
 120,A50056,5,Fulton & Sharp,STBGP & Act 416,Hwys. 175 & 175S Impvts. (Cherokee Village) (S),175,N
-130,A60064,6,Lonoke,STBGP & Act 416,Jefferson Co. Line - I-40 (S),13,Y
-140,A70046,7,Clark,STBGP & Act 416,Pike Co. Line - Hwy. 53 (S),8,Y
-150,A90052,9,Benton,STBGP & Act 416,Hwy. 102B - S. Walton Blvd. (S),102,Y
-160,101177,10,Craighead & Poinsett,NHPP,Hwy. 135 Strs. & Apprs. (S),135,Y
+125,061752,6,Pulaski,State  ,District 6 Headquarters (Ph. 1) (Little Rock) (S),338,Y
+130,A60064,6,Lonoke,STBGP & Act 416,Jefferson Co. Line – I-40 (S),13,Y
+140,A70046,7,Clark,STBGP & Act 416,Pike Co. Line – Hwy. 53 (S),8,Y
+150,A90052,9,Benton,STBGP & Act 416,Hwy. 102B – S. Walton Blvd. (S),102,Y
 170,A00104,10,Craighead & Greene,NHPP & Act 416,Hwy. 49 Impvts. (Craighead & Greene Cos.) (S),49,Y
-180,12515,Var,"Grant, Pulaski & Saline",NHPP,South Terminal - Grant Co. Line (S),I-530,Y
-190,12584,Var,Various,,"Districts 1, 5 & 10 Raised Pavement Markers (2027) (S)",Various,Y
-200,12585,Var,Various,,"Districts 2, 3 & 7 Raised Pavement Markers (2027) (S)",Various,Y
-202,12586,Var,Various,,Districts 4 & 9 Raised Pavement Markers (2027) (S),Various,Y
-204,12587,Var,Various,,Districts 6 & 8 Raised Pavement Markers (2027) (S),Various,Y
-206,BR4907,8,Montgomery,BR-OFF,Caney Creek Str. & Apprs. (S),Kennedy Rd.,-
+180,012515,2 & 6,"Grant, Pulaski & Saline",NHPP & Safety,South Terminal – Grant Co. Line (S),I-530,Y
+190,012584,"1, 5 & 10",Various,STBGP,"Districts 1, 5 & 10 Raised Pavement Markers (2027) (S)",Various,Y
+191,012585,"2, 3 & 7",Various,STBGP,"Districts 2, 3 & 7 Raised Pavement Markers (2027) (S)",Various,Y
+192,012586,4 & 9,Various,STBGP,Districts 4 & 9 Raised Pavement Markers (2027) (S),Various,Y
+193,012587,6 & 8,Various,STBGP,Districts 6 & 8 Raised Pavement Markers (2027) (S),Various,Y
+194,012588,Var,Various,NHPP,Interstate Striping (I-30 & I-49) (S),"I-30, I-49 & 151",Y
+195,012589,Var,Various,NHPP,"Interstate Striping (I-30, I-40, I-57, I-430, I-440, I-530 & I-630) (S)",Various,Y
+196,012590,1 & 6,Various,NHPP,Interstate Striping (I-40 & I-55) (S),I-40 & I-55,Y
+197,012591,Var,Various,NHPP,"Interstate Striping (I-55, I-57 & I-555) (S)",Various,Y
+198,012592,4 & 8,Various,NHPP,Interstate Striping (I-40 & I-540) (S),"I-40, I-540 & 271",Y
+199,012593,4 & 9,Various,NHPP,Interstate Striping (I-42 & I-49) (S),I-42 & I-49,Y
 208,C03012,9,Baxter,City Aid,Big Flat Surfacing (S),Various,-
 210,C03013,9,Baxter,City Aid,Cotter & Gassville Overlay (S),Various,-
 215,C05012,9,Boone,City Aid,Harrison & Lead Hill Overlay & Surfacing (S),Various,-
 220,C08013,9,Carroll,City Aid,Woodsdale & Stateline Dr. (Holiday Island) Overlay (S),Woodsdale Dr. & Stateline Dr.,-
 222,C12010,5,Cleburne,City Aid,Higden Overlay & Surfacing (S),Various,-
 223,C16015,10,Craighead,City Aid,Bay Overlay & Surfacing (S),Various,-
-224,C17014,4,Crawford  ,City Aid,Mulberry & Van Buren Overlay (S),Various,-
-225,C18019,1,Crittenden,City Aid,Edmondson E. Fleming St. Extension (S),E. Fleming St.,-
 227,C23011,8,Faulkner,City Aid,Conway & Mayflower Overlay (S),Various,-
 229,C28009,10,Greene,City Aid,Oak Grove Heights Overlay & Surfacing (S),Various,-
-230,C38017,10,Lawrence,City Aid,Powhatan & Walnut Ridge Overlay & Surfacing (S),Various,-
 233,C42008,8,Logan ,City Aid,Paris & Subiaco Overlay (S),Various,-
 236,C47023,10,Mississippi,City Aid,Etowah & Osceola Overlay & Surfacing (S),Various,-
 240,C54006,1,Phillips,City Aid,Lexa Overlay & Surfacing (S),Various,-
@@ -50,9 +49,8 @@ Call No.,Job No.,District,County(ies),FAP No.,Job Name,Route / Section,APHN
 305,C75008,8,Yell,City Aid,Danville & Dardanelle Overlay (S),Various,-
 310,C76097,3,Hempstead & Pike,City Aid,"Blevins, McCaskill & Murfreesboro Overlay & Surfacing (S)",Various,-
 320,C76099,1,Crittenden & Cross,City Aid,Marion & Parkin Overlay (S),Various,-
-330,C76101,4,Franklin & Sebastian,City Aid,Charleston & Lavaca Overlay & Surfacing (S),Various,-
+330,C76101,4,Franklin & Sebastian,City Aid,Charleston & Lavaca Overlay (S),Various,-
 340,C76102,8,Conway & Perry,City Aid,"Bigelow, Fourche & Morrilton Overlay & Surfacing (S)",Various,-
-350,C76103,3 & 7,Columbia & Lafayette,City Aid,"McNeil, Stamps & Waldo Overlay & Surfacing (S)",Various,-
+350,C76103,3 & 7,Columbia & Lafayette,City Aid,"McNeil, Stamps & Waldo Overlay (S)",Various,-
 360,C76104,8,Conway & Perry,City Aid,Oppelo & Perryville Overlay & Surfacing (S),Various,-
-370,SA6147,10,Randolph,State Aid,Hwy. 166 - East (Overlay) (S),Osterkamp Rd.,-
-380,SA6741,5,Sharp,State Aid,Strawberry River Rd. Surfacing (S),Strawberry River Rd.,-
+370,SA6147,10,Randolph,State Aid,Hwy. 166 – East (Overlay) (S),Osterkamp Rd.,-
